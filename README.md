@@ -1,5 +1,12 @@
 # ImageNexus
 
+[中文](#zh) · [English](#english)
+
+A Linux image processing system that distributes tiles across worker processes. Replay a failed job to see which tiles survived and why the scheduler retried the others.
+
+<a id="zh"></a>
+
+
 **单机 Linux 并行图像处理与故障恢复系统**
 
 ImageNexus 将多名用户提交的图片拆成图块，分派给多个工作进程。计算进程退出后，系统保留已提交的图块，只重算缺失部分。管理员可以在测试中心回看调度、内存管理和故障恢复的全过程。
@@ -99,8 +106,8 @@ CPU 是默认计算路径。高斯和 Sobel 另有可选 CUDA 实验，支持在
 首次获取代码可在 Linux 终端执行以下命令。已有本仓库工作区时，直接进入仓库根目录。
 
 ```bash
-git clone --branch main https://github.com/chenwudao/afanasy-image-lab.git
-cd afanasy-image-lab
+git clone --branch main https://github.com/chenwudao/ImageNexus.git
+cd ImageNexus
 ```
 
 ### 1. 构建 Linux 程序
@@ -304,3 +311,85 @@ ImageNexus 是单机 Linux 用户态课程项目。Linux 负责 CPU 时间分配
 - [Afanasy Web GUI](https://cgru.readthedocs.io/en/latest/afanasy/webgui.html) 与 [执行端及缩略图](https://cgru.readthedocs.io/en/latest/afanasy/render.html)
 - [Flamenco 单图分块与合并脚本](https://flamenco.blender.org/third-party-jobs/single-image/single_image_render.js)
 - [xv6 磁盘镜像布局](https://github.com/mit-pdos/xv6-riscv/blob/riscv/mkfs/mkfs.c) 与 [MIT MapReduce 故障实验](https://pdos.csail.mit.edu/6.5840/labs/lab-mr.html)
+
+
+<a id="english"></a>
+
+## English
+
+[Case library](course/cases/README.md) · [CLI and deployment](course/README.md) · [Experiments](course/STUDIO.md) · [Sample image](dataset/kodim23.png)
+
+### Follow one image
+
+1. A user submits an image through the browser or CLI. The service decodes it and creates a grid of tiles.
+2. The native scheduler assigns ready tiles to available processes. A worker handles one tile at a time. The default policy gives priority to urgent jobs within a quota and uses FIFO within a priority level. A running tile can finish before another job takes its place.
+3. An inode-based file system stores the original, decoded data, job description, committed tiles and final image in `disk.img`. After an interruption, the service can reuse committed work.
+4. Check [the independent verifier](course/output_check.py) for `verified` and `wrong_pixels`. JPEG previews in the replay are for inspection. A recovered job can require recomputation and comparison before the PNG becomes available.
+
+### Start the CPU demo
+
+Use Ubuntu 22.04 or 24.04, including WSL2. Run the following in one Bash session so that the native binaries remain on your path. The basic demo runs without an NVIDIA GPU.
+
+```bash
+git clone --branch main https://github.com/chenwudao/ImageNexus.git
+cd ImageNexus
+```
+
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential cmake python3-dev python3-flask python3-opencv \
+  python3-numpy python3-pil python3-requests libsqlite3-dev libssl-dev libzip-dev libpng-dev zlib1g-dev
+
+export AF_GUI=NO AF_POSTGRESQL=NO AF_OSTYPE=linux
+build=$(mktemp -d)
+cmake -S afanasy/src/project.cmake -B "$build/af/build/native" -DBUILD_TESTING=OFF
+cmake --build "$build/af/build/native" --target afserver afrender af-image-worker af-image-fs -j4
+for name in afserver afrender af-image-worker af-image-fs; do
+  binary=$(find "$build" -type f -name "$name" -executable -print -quit)
+  test -n "$binary" || { echo "Missing executable: $name"; break; }
+  export PATH="$(dirname "$binary"):$PATH"
+done
+which afserver afrender af-image-worker af-image-fs
+```
+
+Confirm that all four binaries appear in the final command output. Launch the demo in the same terminal.
+
+```bash
+IMAGE_LAB_BACKEND=cpu /usr/bin/python3 course/console_cluster.py \
+  --demo --workers 4 --grid 2x2 --pipeline fast --compute resident --scheduler priority
+```
+
+Open [the local console](http://127.0.0.1:8080) in two browser sessions. On a fresh demo instance, sign in as `manager1` and `user1` using the local demo credentials in the [Chinese setup section](#2-启动四端课堂演示). Check how many workers are online. Saved settings and resource limits can affect the active count.
+
+As the user, submit [the parrot image](dataset/kodim23.png) with a Gaussian blur. As the manager, follow the tile attempts and process IDs. Download the PNG after completion. To use the CLI instead, open another terminal at the repository root.
+
+```bash
+python3 course/image_cli.py --profile alice login user1
+python3 course/image_cli.py --profile alice submit dataset/kodim23.png --operation gaussian --priority high
+# Replace JOB_KEY with the key returned by submit
+python3 course/image_cli.py --profile alice watch JOB_KEY --preview
+python3 course/image_cli.py --profile alice download JOB_KEY result.png
+```
+
+Press Ctrl+C in the launcher terminal to stop the service. The demo retains data in `~/.local/share/tileflow-demo`. Keep demo and native scheduler ports off public networks. For a separate instance, follow the [initial setup guide](course/README.md) and use the one-time setup code.
+
+### Choose a replay
+
+| Experiment | What to inspect |
+| --- | --- |
+| T07 · Worker failure | Track a single tile across worker PIDs and attempt numbers. Check that the result is correct after reassignment. |
+| T10 · Virtual memory | Step through FIFO, LRU, Clock and offline OPT on a simulated page table. Compare page faults and dirty writes. |
+| T11 · File cache | Compare hits and `pread` calls in the actual image file system. The Linux page cache can also serve these reads. |
+| T12 · Online backup | Identify committed tiles and verify output digests in the restored copy. |
+| T13 · Server interruption | Compare progress during computation, before commit acknowledgement and before assembly. |
+| T14 · Resource contention | Compare throughput, request latency, deferrals and retries as competing requests increase. |
+
+The test center includes configurable runs and historical replays. T10–T14 default to three rounds. Use [the case library](course/cases/README.md) to inspect previous results before starting new runs.
+
+### Scope and attribution
+
+This operating systems course project runs in user space on a single Linux host. Linux schedules CPU time. ImageNexus dispatches work to processes. The [native extensions](afanasy/src/image_lab/) implement scheduling, image processing and storage. The [course application](course/) handles HTTP requests, orchestration and validation.
+
+The project reuses the server, workers and task communication from [CGRU/Afanasy](https://github.com/CGRU/cgru/tree/a51c6e393567ec61e996810c43c72fa87bfba0bf). See the [license](LICENSE.txt) and [dataset credits](dataset/README.md). Tests cover worker exits, service restarts and simulated interrupted writes. Recovery after a physical power loss remains unverified.
+
+[返回中文](#zh)
